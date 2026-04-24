@@ -1,0 +1,16 @@
+__pycache__
+.gradio
+.DS_Store
+*.pyc
+*.pyo
+*.pyd
+__pycache__/
+*.so
+*.dylib
+*.egg-info/
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
