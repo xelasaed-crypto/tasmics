@@ -1,0 +1,13 @@
+# TASMICSM-T Configuration File
+# Example configuration matching the Gradio app defaults
+
+kV: 30
+target_kerma: 1.0
+
+# Inherent filtration (mm)
+inherent:
+  Rh: 0.05
+  Polycarbonate: 4.0
+
+# Added filtration (mm) - leave empty or omit for no added filtration
+added: {}

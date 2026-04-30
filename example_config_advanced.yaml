@@ -1,0 +1,14 @@
+# TASMICSM-T Configuration with Added Filtration
+# Example with both inherent and added filtration
+
+kV: 35
+target_kerma: 0.5
+
+# Inherent filtration (mm)
+inherent:
+  Al: 0.5
+
+# Added filtration (mm)
+added:
+  Cu: 0.1
+  Mo: 0.025
