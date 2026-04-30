@@ -3,6 +3,8 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from tasmics_engine import TASMICSMEngine
+import tempfile
+import os
 
 # Initialize engine once at startup
 engine = TASMICSMEngine("tasmicsm_data")
@@ -69,7 +71,7 @@ def calculate_spectrum(kV, target_kerma, *filter_values):
 def prepare_download_spc(kV, target_kerma, *filter_values):
     """
     Prepare SPC file data for download in Siemens format.
-    Returns tuple: (filename, content)
+    Returns a temporary file path for Gradio DownloadButton.
     """
     # Parse filter inputs
     inherent = {MATERIALS[i]: filter_values[i] for i in range(9) if filter_values[i] > 0}
@@ -156,7 +158,13 @@ def prepare_download_spc(kV, target_kerma, *filter_values):
     
     content = "\n".join(header_lines + data_lines)
     
-    return filename, content
+    # Write to temporary file
+    temp_dir = tempfile.gettempdir()
+    file_path = os.path.join(temp_dir, filename)
+    with open(file_path, 'w') as f:
+        f.write(content)
+    
+    return file_path
 
 def prepare_download_csv(kV, target_kerma, *filter_values):
     """
@@ -164,6 +172,7 @@ def prepare_download_csv(kV, target_kerma, *filter_values):
     Filters spectrum starting from 8.0 keV threshold (captures 8.25 keV as first bin)
     with 0.5 keV sampling intervals until fluence becomes zero.
     Returns normalized fluence (after inherent, before added filtration) matching Excel.
+    Returns a temporary file path for Gradio DownloadButton.
     """
     # Parse filter inputs
     inherent = {MATERIALS[i]: filter_values[i] for i in range(9) if filter_values[i] > 0}
@@ -213,9 +222,26 @@ def prepare_download_csv(kV, target_kerma, *filter_values):
         "Normalized Fluence (photons/mm2)": filtered_fluence
     })
 
-    # Convert to CSV
-    csv_content = download_df.to_csv(index=False)
-    return csv_content
+    # Build filename: W{kV}kVp_{filters}.csv
+    filter_parts = []
+    for mat in MATERIALS:
+        inh_val = inherent.get(mat, 0)
+        add_val = added.get(mat, 0)
+        total = inh_val + add_val
+        if total > 0:
+            # Convert mm to um for display (multiply by 1000)
+            um_val = int(total * 1000)
+            filter_parts.append(f"{mat}{um_val}um")
+    
+    filter_str = "_".join(filter_parts) if filter_parts else "no_filter"
+    filename = f"W{kV}kVp_{filter_str}.csv"
+
+    # Write to temporary file
+    temp_dir = tempfile.gettempdir()
+    file_path = os.path.join(temp_dir, filename)
+    download_df.to_csv(file_path, index=False)
+    
+    return file_path
 
 
 def create_filter_section(section_name, prefix):
