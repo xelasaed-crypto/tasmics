@@ -29,8 +29,8 @@ def calculate_spectrum(kV, target_kerma, *filter_values):
     
     # Create spectrum DataFrame for display
     spectrum_df = pd.DataFrame({
-        "Energy (keV)": result["energy_keV"],
-        "Fluence (ph/mm²)": result["fluence"]
+        "Mid-Bin Energy (keV)": result["energy_keV"],
+        "Normalized Fluence (photons/mm2)": result["fluence"]
     })
     
     # Create interactive Plotly plot
@@ -65,6 +65,158 @@ def calculate_spectrum(kV, target_kerma, *filter_values):
     ]
     
     return outputs
+
+def prepare_download_spc(kV, target_kerma, *filter_values):
+    """
+    Prepare SPC file data for download in Siemens format.
+    Returns tuple: (filename, content)
+    """
+    # Parse filter inputs
+    inherent = {MATERIALS[i]: filter_values[i] for i in range(9) if filter_values[i] > 0}
+    added = {MATERIALS[i]: filter_values[i+9] for i in range(9) if filter_values[i+9] > 0}
+    
+    # Run engine calculation
+    result = engine.run(kV=kV, inherent=inherent, added=added, target_kerma=target_kerma)
+    
+    energies = result["energy_keV"]
+    
+    # Get normalized fluence (after inherent, before added)
+    base = engine.get_spectrum(kV)
+    base_inherent = engine.apply_filtration(base, inherent)
+    kerma_inherent = engine.compute_air_kerma(base_inherent)
+    scale = target_kerma / kerma_inherent if kerma_inherent > 0 else 0
+    normalized_fluence = base_inherent * scale
+    
+    # Find index where energy >= 8.0 keV
+    start_indices = np.where(energies >= 8.0)[0]
+    start_idx = start_indices[0] if len(start_indices) > 0 else 0
+    
+    # Find where fluence becomes zero after the start
+    fluence_from_start = normalized_fluence[start_idx:]
+    nonzero_mask = fluence_from_start > 0
+    
+    if nonzero_mask.any():
+        reversed_mask = nonzero_mask[::-1]
+        last_nonzero_idx_reverse = np.argmax(reversed_mask)
+        last_nonzero_idx = len(fluence_from_start) - 1 - last_nonzero_idx_reverse
+        end_idx = start_idx + last_nonzero_idx + 1
+    else:
+        end_idx = start_idx + 1
+    
+    # Slice the data
+    filtered_energies = energies[start_idx:end_idx]
+    filtered_fluence = normalized_fluence[start_idx:end_idx]
+    
+    # Calculate metadata
+    mean_energy = np.sum(filtered_energies * filtered_fluence) / np.sum(filtered_fluence)
+    total_fluence_val = np.sum(filtered_fluence)
+    
+    # Build filename: W{kV}kVp_{filters}.spc
+    filter_parts = []
+    for mat in MATERIALS:
+        inh_val = inherent.get(mat, 0)
+        add_val = added.get(mat, 0)
+        total = inh_val + add_val
+        if total > 0:
+            # Convert mm to um for display (multiply by 1000)
+            um_val = int(total * 1000)
+            filter_parts.append(f"{mat}{um_val}um")
+    
+    filter_str = "_".join(filter_parts) if filter_parts else "no_filter"
+    filename = f"W{kV}kVp_{filter_str}.spc"
+    
+    # Build header
+    header_lines = [
+        "#",
+        f"#  {kV} kVp Tungsten, {filter_str.replace('_', ' + ')} filtration",
+        "#",
+        f"#     Mean energy: {mean_energy:.1f} keV",
+        f"#     photon fluence * mm^2: {total_fluence_val:.3e}",
+        "#",
+        "#  Spectrum generated using Siemens' online tool, based on data from:",
+        "#  J. Boone, T. Fewell, R. Jennings, \"Molybdenum, rhodium, and tungsten anode spectral models using interpolating polynomials with application to mammography\", Med Phys 24, pp. 1883-1874 (1997)",
+        "#  https://www.oem-xray-components.siemens.com/x-ray-spectra-simulation",
+        "#",
+        "#  Energy [eV]    Num. photons/(mm^2*keV)",
+        "# ----------------------------------------------------"
+    ]
+    
+    # Build data lines - convert keV to eV and apply formatting
+    data_lines = []
+    for i, (e, f) in enumerate(zip(filtered_energies, filtered_fluence)):
+        energy_ev = e * 1000  # Convert keV to eV
+        # For the last useful number, add a minus sign to the next value (negative terminator)
+        if i == len(filtered_fluence) - 1:
+            # Last useful entry: add negative terminator as next line
+            next_energy_ev = (e + 0.5) * 1000  # Next bin
+            data_lines.append(f"{energy_ev:.1e}   {f:.1f}")
+            data_lines.append(f"{next_energy_ev:.1e}   {-f:.1f}")  # Negative terminator
+        else:
+            data_lines.append(f"{energy_ev:.1e}   {f:.1f}")
+    
+    content = "\n".join(header_lines + data_lines)
+    
+    return filename, content
+
+def prepare_download_csv(kV, target_kerma, *filter_values):
+    """
+    Prepare CSV data for download.
+    Filters spectrum starting from 8.0 keV threshold (captures 8.25 keV as first bin)
+    with 0.5 keV sampling intervals until fluence becomes zero.
+    Returns normalized fluence (after inherent, before added filtration) matching Excel.
+    """
+    # Parse filter inputs
+    inherent = {MATERIALS[i]: filter_values[i] for i in range(9) if filter_values[i] > 0}
+    added = {MATERIALS[i]: filter_values[i+9] for i in range(9) if filter_values[i+9] > 0}
+
+    # Run engine calculation
+    result = engine.run(kV=kV, inherent=inherent, added=added, target_kerma=target_kerma)
+
+    energies = result["energy_keV"]
+
+    # Get normalized fluence (after inherent, before added) - this matches Excel's "Normalized Fluence"
+    base = engine.get_spectrum(kV)
+    base_inherent = engine.apply_filtration(base, inherent)
+    kerma_inherent = engine.compute_air_kerma(base_inherent)
+    scale = target_kerma / kerma_inherent if kerma_inherent > 0 else 0
+    normalized_fluence = base_inherent * scale
+
+    # Find index where energy >= 8.0 keV (this captures 8.25 keV as first bin)
+    start_indices = np.where(energies >= 8.0)[0]
+    if len(start_indices) == 0:
+        start_idx = 0
+    else:
+        start_idx = start_indices[0]
+
+    # Find where fluence becomes zero after the start
+    # Look for the last non-zero value in the normalized fluence array
+    fluence_from_start = normalized_fluence[start_idx:]
+    nonzero_mask = fluence_from_start > 0
+
+    if nonzero_mask.any():
+        # Find the last index where fluence is non-zero
+        # Reverse the mask to find the last True value
+        reversed_mask = nonzero_mask[::-1]
+        last_nonzero_idx_reverse = np.argmax(reversed_mask)
+        last_nonzero_idx = len(fluence_from_start) - 1 - last_nonzero_idx_reverse
+        end_idx = start_idx + last_nonzero_idx + 1
+    else:
+        end_idx = start_idx + 1
+
+    # Slice the data - this maintains the 0.5 keV sampling automatically
+    filtered_energies = energies[start_idx:end_idx]
+    filtered_fluence = normalized_fluence[start_idx:end_idx]
+
+    # Create DataFrame with exact mid-bin energies (8.25, 8.75, 9.25, ...)
+    download_df = pd.DataFrame({
+        "Mid-Bin Energy (keV)": filtered_energies,
+        "Normalized Fluence (photons/mm2)": filtered_fluence
+    })
+
+    # Convert to CSV
+    csv_content = download_df.to_csv(index=False)
+    return csv_content
+
 
 def create_filter_section(section_name, prefix):
     """Create a row of filter material inputs"""
@@ -127,8 +279,16 @@ with gr.Blocks(title="TASMICSM-T Spectral Model", theme=gr.themes.Soft()) as app
             spectrum_plot = gr.Plot(label="X-Ray Spectrum")
             spectrum_table = gr.Dataframe(label="Spectrum Data (Energy vs Fluence)", interactive=False)
             
-            # Download button
-            download_btn = gr.DownloadButton(label="📥 Download Spectrum Data (CSV)")
+            # Download buttons
+            download_csv_btn = gr.DownloadButton(
+                label="📥 Download Spectrum Data (CSV)",
+                value=None
+            )
+            
+            download_spc_btn = gr.DownloadButton(
+                label="📥 Download Spectrum Data (SPC)",
+                value=None
+            )
     
     # Connect inputs to calculation
     all_inputs = [kV_slider, target_kerma] + inherent_inputs + added_inputs
@@ -139,6 +299,20 @@ with gr.Blocks(title="TASMICSM-T Spectral Model", theme=gr.themes.Soft()) as app
         fn=calculate_spectrum,
         inputs=all_inputs,
         outputs=all_outputs
+    )
+
+    # Connect CSV download button
+    download_csv_btn.click(
+        fn=prepare_download_csv,
+        inputs=all_inputs,
+        outputs=[download_csv_btn]
+    )
+    
+    # Connect SPC download button
+    download_spc_btn.click(
+        fn=prepare_download_spc,
+        inputs=all_inputs,
+        outputs=[download_spc_btn]
     )
     
     # Enable real-time updates on slider change
