@@ -3,6 +3,8 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 from tasmics_engine import TASMICSMEngine
+import tempfile
+import os
 
 # Initialize engine once at startup
 engine = TASMICSMEngine("tasmicsm_data")
@@ -72,7 +74,7 @@ def prepare_download_csv(kV, target_kerma, *filter_values):
     Filters spectrum starting from 8.0 keV threshold (captures 8.25 keV as first bin)
     with 0.5 keV sampling intervals until fluence becomes zero.
     Returns normalized fluence (after inherent, before added filtration) matching Excel.
-    Returns CSV content as string for user to save with custom filename.
+    Creates a temporary file and returns the path for Gradio DownloadButton.
     """
     # Parse filter inputs
     inherent = {MATERIALS[i]: filter_values[i] for i in range(9) if filter_values[i] > 0}
@@ -122,8 +124,15 @@ def prepare_download_csv(kV, target_kerma, *filter_values):
         "Normalized Fluence (photons/mm2)": filtered_fluence
     })
 
-    # Return CSV content as string
-    return download_df.to_csv(index=False)
+    # Write to a temporary file and return the path
+    fd, tmp_path = tempfile.mkstemp(suffix=".csv", prefix="spectrum_")
+    try:
+        download_df.to_csv(os.fdopen(fd, 'w'), index=False)
+    except Exception:
+        os.close(fd)
+        raise
+    
+    return tmp_path
 
 
 def create_filter_section(section_name, prefix):
