@@ -26,26 +26,23 @@ venv/
 # Editors
 .vscode/
 .idea/
-*.swp
 
-# System files
-.DS_Store
-Thumbs.db
-
-# Coverage reports
+# Coverage and testing
+.coverage
 coverage/
 htmlcov/
-.coverage
-
-# Python specific
 .mypy_cache/
 .pytest_cache/
 
-# Build directories
+# Distribution and build
 dist/
 build/
 target/
 .gradle/
+
+# System files
+.DS_Store
+Thumbs.db
 
 # Compressed files
 *.zip
